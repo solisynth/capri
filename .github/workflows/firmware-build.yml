@@ -1,0 +1,47 @@
+name: Firmware build
+
+on:
+  pull_request:
+    paths:
+      - "capri-firmware/**"
+      - ".github/workflows/firmware-*.yml"
+  push:
+    branches: [main]
+    paths:
+      - "capri-firmware/**"
+      - ".github/workflows/firmware-*.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: capri-firmware
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # tags are needed for git describe (FW_VERSION)
+
+      - uses: carlosperate/arm-none-eabi-gcc-action@v1
+        with:
+          release: "14.3.Rel1"
+
+      - name: Install Ninja
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+
+      - name: Configure
+        run: cmake --preset Release
+
+      - name: Build
+        run: cmake --build --preset Release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: capri-firmware-${{ github.sha }}
+          path: |
+            capri-firmware/build/Release/capri.elf
+            capri-firmware/build/Release/capri.hex
+            capri-firmware/build/Release/capri.bin

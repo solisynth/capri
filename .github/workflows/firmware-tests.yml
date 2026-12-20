@@ -1,0 +1,33 @@
+name: Firmware unit tests
+
+on:
+  pull_request:
+    paths:
+      - "capri-firmware/**"
+      - ".github/workflows/firmware-*.yml"
+  push:
+    branches: [main]
+    paths:
+      - "capri-firmware/**"
+      - ".github/workflows/firmware-*.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: capri-firmware
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -S tests -B build-tests
+
+      - name: Build
+        run: cmake --build build-tests
+
+      - name: Run unit tests
+        run: ctest --test-dir build-tests --output-on-failure

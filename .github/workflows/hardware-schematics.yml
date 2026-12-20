@@ -1,0 +1,77 @@
+name: Hardware schematics
+
+# Exports the KiCad schematics to PDF. On main, publishes the PDF to the
+# rolling "hardware-latest" pre-release (stable download URLs). ERC runs in
+# hardware-erc.yml.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "capri-main-pcb/**/*.kicad_sch"
+      - "capri-main-pcb/*.kicad_pro"
+      - ".github/workflows/hardware-schematics.yml"
+  pull_request:
+    paths:
+      - "capri-main-pcb/**/*.kicad_sch"
+      - "capri-main-pcb/*.kicad_pro"
+      - ".github/workflows/hardware-schematics.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: hardware-schematics-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    container:
+      image: kicad/kicad:10.0
+      options: --user root
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Export schematic PDFs
+        env:
+          # Commit timestamp on push; empty on workflow_dispatch, so fall back to today.
+          COMMIT_TIMESTAMP: ${{ github.event.head_commit.timestamp }}
+        run: |
+          # POSIX sh only: container steps run under dash, not bash.
+          GIT_HASH=$(printf '%.7s' "$GITHUB_SHA")
+          GIT_DATE="${COMMIT_TIMESTAMP%%T*}"
+          GIT_DATE="${GIT_DATE:-$(date -u +%F)}"
+          mkdir -p out
+          kicad-cli sch export pdf \
+            --define-var GIT_HASH="$GIT_HASH" \
+            --define-var GIT_DATE="$GIT_DATE" \
+            -o out/capri-main-pcb.pdf capri-main-pcb/capri-main-pcb.kicad_sch
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: schematics
+          path: out/*.pdf
+
+  publish:
+    needs: export
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: schematics
+          path: out
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: hardware-latest
+          name: Schematics (latest)
+          prerelease: true
+          make_latest: false
+          body: |
+            Schematic PDFs generated automatically from `main` at ${{ github.sha }}.
+          files: out/*.pdf

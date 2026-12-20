@@ -1,0 +1,115 @@
+name: Firmware release
+
+# Push an annotated semver tag on main to publish a release. The tag
+# message becomes the release notes (and the web updater notes), e.g.
+#   git tag -a fw-v1.0.0 -F notes.md && git push origin fw-v1.0.0
+# Tags on commits that aren't on main are rejected (see the verify step).
+on:
+  push:
+    tags: ["fw-v*.*.*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: capri-firmware
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # tags are needed for git describe (FW_VERSION)
+
+      # Tags aren't tied to a branch, so refuse to release anything that
+      # isn't part of main's history (e.g. a tag on a feature branch).
+      - name: Verify tag points to a commit on main
+        run: |
+          git fetch origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::Tag $GITHUB_REF_NAME ($GITHUB_SHA) is not on main - refusing to release."
+            exit 1
+          fi
+
+      - uses: carlosperate/arm-none-eabi-gcc-action@v1
+        with:
+          release: "14.3.Rel1"
+
+      - name: Install Ninja
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+
+      - name: Configure
+        run: cmake --preset Release
+
+      - name: Build
+        run: cmake --build --preset Release
+
+      - name: Collect release files
+        run: |
+          mkdir -p dist
+          for ext in hex bin elf; do
+            cp "build/Release/capri.$ext" "dist/capri-$GITHUB_REF_NAME.$ext"
+          done
+
+      # Notes come from the tag message, so they list only what the
+      # firmware release is about (generated notes would include every PR).
+      - name: Read release notes from tag
+        run: |
+          # checkout can leave a lightweight copy of the tag, fetch the real one
+          git fetch --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+          if [ "$(git cat-file -t "$GITHUB_REF_NAME")" != "tag" ]; then
+            echo "::error::$GITHUB_REF_NAME is a lightweight tag - use 'git tag -a' with the release notes as message."
+            exit 1
+          fi
+          git tag -l --format='%(contents)' "$GITHUB_REF_NAME" > dist/notes.md
+          cat dist/notes.md
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/capri-* \
+            --title "capri firmware $GITHUB_REF_NAME" \
+            --notes-file dist/notes.md
+
+      # Upload the .bin and a manifest.json to the web updater at
+      # firmware/capri/.
+      # The .bin goes up before manifest.json, so the manifest never
+      # points to a file that isn't on the server yet.
+      - name: Install lftp
+        run: sudo apt-get install -y lftp
+
+      - name: Publish to web updater
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FTP_HOST: ${{ secrets.UPDATER_FTP_HOST }}
+          FTP_USER: ${{ secrets.UPDATER_FTP_USER }}
+          FTP_PASS: ${{ secrets.UPDATER_FTP_PASS }}
+        run: |
+          if [ -z "$FTP_HOST" ]; then
+            echo "::error::UPDATER_FTP_HOST/USER/PASS secrets are not set"
+            exit 1
+          fi
+
+          file="capri-$GITHUB_REF_NAME.bin"
+          version="${GITHUB_REF_NAME#fw-v}"
+          size=$(stat -c %s "dist/$file")
+          sha=$(sha256sum "dist/$file" | cut -d' ' -f1)
+          notes=$(gh release view "$GITHUB_REF_NAME" --json body -q .body)
+
+          jq -n --arg version "$version" --arg file "$file" --argjson size "$size" \
+                --arg sha256 "$sha" --arg date "$(date -u +%F)" --arg notes "$notes" \
+                '{version: $version, file: $file, size: $size, sha256: $sha256, date: $date, notes: $notes}' \
+            > dist/manifest.json
+          cat dist/manifest.json
+
+          lftp -u "$FTP_USER","$FTP_PASS" "$FTP_HOST" -e "
+            set ftp:ssl-force true;
+            set ftp:ssl-protect-data true;
+            set ssl:verify-certificate true;
+            mkdir -p -f firmware/capri;
+            cd firmware/capri;
+            put dist/$file;
+            put dist/manifest.json;
+            bye"

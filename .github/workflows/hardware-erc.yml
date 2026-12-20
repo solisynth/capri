@@ -1,0 +1,47 @@
+name: Schematic ERC
+
+# Runs the KiCad electrical rules check on the main PCB schematic. Fails on any
+# violation that is not excluded in the project file. Has its own workflow so
+# the README badge shows the ERC result alone.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "capri-main-pcb/**/*.kicad_sch"
+      - "capri-main-pcb/*.kicad_pro"
+      - ".github/workflows/hardware-erc.yml"
+  pull_request:
+    paths:
+      - "capri-main-pcb/**/*.kicad_sch"
+      - "capri-main-pcb/*.kicad_pro"
+      - ".github/workflows/hardware-erc.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: hardware-erc-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  erc:
+    runs-on: ubuntu-latest
+    container:
+      image: kicad/kicad:10.0
+      options: --user root
+    steps:
+      - uses: actions/checkout@v4
+
+      # The container has no symbol/footprint libraries configured, so the two
+      # library-availability checks are switched off here (CI copy only). The
+      # schematic carries its own copy of every symbol, so ERC does not need them.
+      - name: Run ERC
+        run: |
+          PRO=capri-main-pcb/capri-main-pcb.kicad_pro
+          sed -i -E 's/"(lib_symbol_issues|footprint_link_issues)": "[a-z]+"/"\1": "ignore"/' "$PRO"
+          [ "$(grep -cE '"(lib_symbol_issues|footprint_link_issues)": "ignore"' "$PRO")" -eq 2 ] \
+            || { echo "Could not disable library checks in $PRO"; exit 1; }
+          kicad-cli sch erc --exit-code-violations \
+            -o erc.rpt capri-main-pcb/capri-main-pcb.kicad_sch || { cat erc.rpt; exit 1; }

@@ -1,0 +1,32 @@
+(kicad_sch
+	(version 20250114)
+	(generator "eeschema")
+	(generator_version "9.0")
+	(uuid "28c980b0-03ff-4876-a19c-41acc921a84d")
+	(paper "A4")
+	(title_block
+		(title "Sequence One")
+		(date "2026-01-03")
+		(rev "0.1")
+	)
+	(lib_symbols)
+	(text "NOTHING HERE!"
+		(exclude_from_sim no)
+		(at 150.114 100.838 0)
+		(effects
+			(font
+				(face "KiCad Font")
+				(size 10.16 10.16)
+				(thickness 2.032)
+				(bold yes)
+			)
+		)
+		(uuid "b3997275-8a69-4600-b59e-c538f0371421")
+	)
+	(sheet_instances
+		(path "/"
+			(page "1")
+		)
+	)
+	(embedded_fonts no)
+)
